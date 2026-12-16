@@ -66,6 +66,25 @@ public enum Manifest {
             .appendingPathComponent("TVIdleScreenStrings.bundle/Contents/Resources/Localizable.nocache.loctable"), preferredLanguages: preferredLanguages))
     }
 
+    /// Loads the newest valid manifest from the given candidate URLs.
+    /// Checking modification dates ensures an OS-bundled manifest is preferred over a stale user copy.
+    public static func load(from urls: [URL], preferredLanguages: [String] = Locale.preferredLanguages) throws -> [AerialSet] {
+        let sorted = urls.sorted { modificationDate(of: $0) > modificationDate(of: $1) }
+        var lastError: Error?
+        for url in sorted where FileManager.default.fileExists(atPath: url.path) {
+            do {
+                return try load(from: url, preferredLanguages: preferredLanguages)
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError ?? AerialError("Couldn't read the Aerial manifest. Open System Settings › Wallpaper once so macOS downloads it.")
+    }
+
+    private static func modificationDate(of url: URL) -> Date {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
+    }
+
     /// Finds the day-cycle sets: subcategories with at least two Aerials whose English names
     /// share a place name and each end in a different time of day. Sets like Sonoma
     /// (Clouds, River…) are ignored.

@@ -15,7 +15,9 @@ final class AppModel {
     private(set) var sets: [AerialSet] = []
     private(set) var config: Config
     private(set) var result: SyncResult?
-    private(set) var error: String?
+    private var manifestError: String?
+    private var operationError: String?
+    var error: String? { manifestError ?? operationError }
     private(set) var download: Download?
     private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
     private(set) var now = Date()
@@ -90,7 +92,7 @@ final class AppModel {
         do {
             if try switcher.store.restoreBackup() { WallpaperStore.reloadAgent() }
         } catch {
-            self.error = error.localizedDescription
+            self.operationError = error.localizedDescription
         }
     }
 
@@ -104,7 +106,7 @@ final class AppModel {
         do {
             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
         } catch {
-            self.error = tr("Couldn't change Launch at Login: %@", error.localizedDescription)
+            self.operationError = tr("Couldn't change Launch at Login: %@", error.localizedDescription)
         }
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
@@ -115,7 +117,7 @@ final class AppModel {
         do {
             try config.save(to: paths.config)
         } catch {
-            self.error = tr("Couldn't save settings: %@", error.localizedDescription)
+            self.operationError = tr("Couldn't save settings: %@", error.localizedDescription)
         }
         sync(force: true)
     }
@@ -126,22 +128,23 @@ final class AppModel {
         guard force || phase != shownPhase else { return }
         do {
             result = try switcher.sync(set: selectedSet, config: config, at: now)
-            error = nil
+            operationError = nil
             switch result {
             case .switched, .alreadyShowing: shownPhase = phase
             default: shownPhase = nil
             }
         } catch {
-            self.error = error.localizedDescription
+            self.operationError = error.localizedDescription
             shownPhase = nil
         }
     }
 
     private func loadSets() {
         do {
-            sets = try Manifest.load(from: paths.manifest, preferredLanguages: Localization.shared.preferredLanguages)
+            sets = try Manifest.load(from: paths.manifests, preferredLanguages: Localization.shared.preferredLanguages)
+            manifestError = nil
         } catch {
-            self.error = error.localizedDescription
+            manifestError = error.localizedDescription
         }
     }
 
@@ -206,7 +209,7 @@ final class AppModel {
             downloadTask = nil
             download = nil
             sync(force: true)
-            if let failure { error = failure }
+            if let failure { operationError = failure }
         }
     }
 

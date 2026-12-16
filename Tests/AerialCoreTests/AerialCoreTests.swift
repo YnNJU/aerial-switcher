@@ -24,14 +24,88 @@ import Testing
         #expect(goldenGate.times == [.day: TimeOfDay(hour: 6), .sunset: TimeOfDay(hour: 17), .night: TimeOfDay(hour: 21)])
     }
 
-    @Test(.enabled(if: FileManager.default.fileExists(atPath: Paths.live.manifest.path)))
+    @Test(.enabled(if: Paths.live.manifests.contains { FileManager.default.fileExists(atPath: $0.path) }))
     func readsTheRealManifest() throws {
-        let ids = try Manifest.load(from: Paths.live.manifest).map(\.id)
+        let ids = try Manifest.load(from: Paths.live.manifests).map(\.id)
         // Golden Gate, Tahoe, Sequoia; Sonoma is not a day cycle.
         #expect(ids.contains { $0.hasPrefix("67512508") })
         #expect(ids.contains { $0.hasPrefix("0DC99DD8") })
         #expect(ids.contains { $0.hasPrefix("78D1B993") })
         #expect(!ids.contains { $0.hasPrefix("3CC63110") })
+    }
+
+    @Test func fallsBackWhenEarlierManifestIsMissing() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let missing = root.appendingPathComponent("missing/entries.json")
+        let bundled = try writeManifest(Fixtures.manifest, strings: Fixtures.strings.tables, to: root.appendingPathComponent("bundled"))
+        let sets = try Manifest.load(from: [missing, bundled], preferredLanguages: ["en"])
+        #expect(sets.map(\.name) == ["Golden Gate", "Tahoe"])
+    }
+
+    @Test func prefersTheNewerManifest() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let oldData = try JSONSerialization.data(withJSONObject: [
+            "assets": [
+                Fixtures.asset("TA-MORNING", "Tahoe Morning", "tahoe"),
+                Fixtures.asset("TA-DAY", "Tahoe Day", "tahoe"),
+            ],
+        ])
+        let newData = try JSONSerialization.data(withJSONObject: [
+            "assets": [
+                Fixtures.asset("SQ-SUNRISE", "Sequoia Sunrise", "sequoia"),
+                Fixtures.asset("SQ-NIGHT", "Sequoia Night", "sequoia"),
+            ],
+        ])
+        let older = try writeManifest(oldData, modifiedAt: Date(timeIntervalSince1970: 1_000), to: root.appendingPathComponent("older"))
+        let newer = try writeManifest(newData, modifiedAt: Date(timeIntervalSince1970: 2_000), to: root.appendingPathComponent("newer"))
+
+        #expect(try Manifest.load(from: [older, newer], preferredLanguages: ["en"]).map(\.id) == ["sequoia"])
+        #expect(try Manifest.load(from: [newer, older], preferredLanguages: ["en"]).map(\.id) == ["sequoia"])
+    }
+
+    @Test func fallsBackWhenNewerManifestIsInvalid() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let validData = try JSONSerialization.data(withJSONObject: [
+            "assets": [
+                Fixtures.asset("TA-MORNING", "Tahoe Morning", "tahoe"),
+                Fixtures.asset("TA-DAY", "Tahoe Day", "tahoe"),
+            ],
+        ])
+        let olderValid = try writeManifest(validData, modifiedAt: Date(timeIntervalSince1970: 1_000), to: root.appendingPathComponent("older"))
+        let newerBroken = try writeManifest(Data("not json".utf8), modifiedAt: Date(timeIntervalSince1970: 2_000), to: root.appendingPathComponent("newer"))
+
+        #expect(try Manifest.load(from: [olderValid, newerBroken], preferredLanguages: ["en"]).map(\.id) == ["tahoe"])
+    }
+
+    @Test func throwsWhenNoManifestExists() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let missingA = root.appendingPathComponent("a/entries.json")
+        let missingB = root.appendingPathComponent("b/entries.json")
+        #expect(throws: AerialError.self) {
+            try Manifest.load(from: [missingA, missingB])
+        }
+    }
+
+    private func writeManifest(
+        _ data: Data,
+        strings: [String: [String: String]]? = nil,
+        modifiedAt: Date? = nil,
+        to dir: URL
+    ) throws -> URL {
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        let manifestURL = dir.appendingPathComponent("entries.json")
+        try data.write(to: manifestURL)
+        if let strings {
+            let stringsDir = dir.appendingPathComponent("TVIdleScreenStrings.bundle/Contents/Resources")
+            try fileManager.createDirectory(at: stringsDir, withIntermediateDirectories: true)
+            let plist = try PropertyListSerialization.data(fromPropertyList: strings, format: .binary, options: 0)
+            try plist.write(to: stringsDir.appendingPathComponent("Localizable.nocache.loctable"))
+        }
+        if let modifiedAt {
+            try fileManager.setAttributes([.modificationDate: modifiedAt], ofItemAtPath: manifestURL.path)
+        }
+        return manifestURL
     }
 }
 
